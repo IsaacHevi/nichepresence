@@ -81,7 +81,7 @@ differentiator from bots and automation tools. Never suggest auto-posting featur
 | X Data | TwitterAPI.io | 75+ endpoints, $0.15 per 1K tweets, 99.99% uptime, no OAuth required |
 | AI | Anthropic API (claude-sonnet-4-6) | Niche profiling, role model scoring, comment generation |
 | Deployment | Vercel | Free tier, seamless Next.js integration, environment variable management |
-| Payments | Stripe | Industry standard, Checkout handles PCI compliance |
+| Payments | Paddle | Merchant of Record |
 
 ---
 
@@ -118,13 +118,13 @@ nichepresence/
 │   │   │   └── refresh/
 │   │   │       └── route.ts        # Fetch and score latest posts
 │   │   ├── comments/
-│   │   │   └── generate/
-│   │   │       └── route.ts        # Generate 3 comment options per post
-│   │   └── stripe/
-│   │       ├── create-checkout/
-│   │       │   └── route.ts
-│   │       └── webhook/
-│   │           └── route.ts
+│   │      └── generate/
+│   │          └── route.ts        # Generate 3 comment options per post
+│   │   
+│   │       
+│   │      
+│   │      
+│   │          
 │   ├── layout.tsx                  # Root layout
 │   └── page.tsx                    # Landing/home page
 ├── components/
@@ -139,7 +139,7 @@ nichepresence/
 │   │   └── server.ts               # Server-side Supabase client
 │   ├── twitter.ts                  # TwitterAPI.io wrapper functions
 │   ├── anthropic.ts                # Anthropic API wrapper functions
-│   └── stripe.ts                   # Stripe helpers
+│                  
 ├── types/
 │   └── index.ts                    # Shared TypeScript types for the whole project
 ├── middleware.ts                   # Auth guard — redirects to onboarding or login
@@ -243,8 +243,8 @@ CREATE TABLE generated_comments (
 CREATE TABLE subscriptions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
-  stripe_customer_id TEXT,
-  stripe_subscription_id TEXT,
+  customer_id TEXT,
+  subscription_id TEXT,
   plan TEXT DEFAULT 'free',      -- free | pro
   status TEXT,                   -- active | canceled | past_due
   current_period_end TIMESTAMPTZ,
@@ -265,9 +265,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 TWITTER_API_KEY=
 ANTHROPIC_API_KEY=
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
-NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 ```
 
@@ -293,6 +290,47 @@ Important usage rules:
 - Use `since_id` when available to only pull new content on subsequent fetches
 - Batch users with overlapping role models: if multiple users follow the same account,
   fetch once and write to all relevant users' feeds
+
+#### Critical Bug Fixes and Verified Field Names
+These bugs were discovered and fixed during Phase 3 development. Never reintroduce them.
+
+**1. Never use min_faves in search queries**
+
+The `min_faves:` and `min_retweets:` operators are unreliable with TwitterAPI.io's advanced search endpoint and silently filter out most results. All search queries must end with `lang:en -is:retweet` only. No engagement filters.
+
+**2. Tweet object field names are camelCase**
+
+TwitterAPI.io uses camelCase on all tweet fields. The correct names are:
+
+- `tweet.createdAt` — not `tweet.created_at`
+- `tweet.likeCount` — not `tweet.favorite_count`
+- `tweet.replyCount` — not `tweet.reply_count`
+- `tweet.retweetCount` — not `tweet.retweet_count`
+- `tweet.isReply` — not `tweet.in_reply_to_user_id`
+
+**3. tweet.author.followers is unreliable in search results**
+
+When authors are embedded in search result tweet objects, their `followers` field returns 0 or missing for most accounts. Never use `tweet.author.followers` from search results to filter by follower count. Always fetch real follower counts from `/twitter/user/info` separately.
+
+**4. /user/info response structure**
+
+The correct way to read a user profile from `/twitter/user/info` is:
+```typescript
+const user = data?.data
+```
+NOT `data?.data?.user` — there is no `.user` key inside `data.data`. The user object IS `data.data` directly. Getting this wrong causes every profile lookup to return null silently.
+
+**5. Batch /user/info calls — never use Promise.all for more than 5**
+
+Firing more than 5 simultaneous `/user/info` calls triggers rate limiting and causes silent failures. Always batch in groups of 5 with a 300ms delay between batches.
+
+**6. The manual add route has the same /user/info structure**
+
+`add-manual/route.ts` reads the user profile the same way. Must use `data?.data` not `data?.data?.user` or every manual add returns 'Account not found' regardless of whether the account exists.
+
+**7. Database schema must match CLAUDE.md exactly**
+
+When new columns are added to the schema in CLAUDE.md, always run the corresponding `ALTER TABLE` SQL in the Supabase SQL Editor immediately. Columns defined in CLAUDE.md but not run in Supabase cause silent insert failures. Required columns that have been confirmed present: `relevance_score` and `posts_per_week` on both `role_models` and `suggested_role_models` tables.
 
 ### Anthropic API
 
@@ -556,10 +594,10 @@ The product is built in this sequence. Do not skip phases or build out of order.
 | 4 | Post feed — fetch, score, display | Fresh posts from role models visible |
 | 5 | Comment generation — 3 types, voice-matched | Comments sound human, not generic |
 | 6 | Dashboard polish — navigation, settings, mobile | App works on phone, settings saves |
-| 7 | Stripe payments — checkout, webhook, paywall | Test card completes, plan upgrades |
+| 7 | Paddle payments — checkout, webhook, paywall | Test card completes, plan upgrades |
 | 8 | Launch | Full flow works end to end for a new user |
 
-Current phase: **Phase 0 — Environment Setup**
+Current phase: **Phase 2 — Onboarding Flow** (in progress)
 
 Update this line as each phase is completed.
 
