@@ -211,14 +211,26 @@ No explanation, no preamble, no markdown fences. Only the JSON object.`,
       return true
     })
 
+    // Cap before verification: sort by proximity to follower range midpoint so the
+    // 60 we pick are spread across the range rather than all at one end.
+    const VERIFY_CAP = 60
+    const rangeMiddle = (followerMin + followerMax) / 2
+    const cappedCandidates = dedupedCandidates.length > VERIFY_CAP
+      ? [...dedupedCandidates]
+          .sort((a, b) =>
+            Math.abs(a.follower_count - rangeMiddle) - Math.abs(b.follower_count - rangeMiddle)
+          )
+          .slice(0, VERIFY_CAP)
+      : dedupedCandidates
+
     // ── Step 4: Verify candidates via TwitterAPI.io ───────────────────────
 
-    console.log(`Verifying ${dedupedCandidates.length} candidates via TwitterAPI.io...`)
+    console.log(`Verifying ${cappedCandidates.length} of ${dedupedCandidates.length} candidates via TwitterAPI.io...`)
 
     const verifiedCandidates: VerifiedCandidate[] = []
 
-    for (let i = 0; i < dedupedCandidates.length; i += 5) {
-      const batch = dedupedCandidates.slice(i, i + 5)
+    for (let i = 0; i < cappedCandidates.length; i += 5) {
+      const batch = cappedCandidates.slice(i, i + 5)
       await Promise.all(
         batch.map(async (candidate) => {
           try {
@@ -250,7 +262,7 @@ No explanation, no preamble, no markdown fences. Only the JSON object.`,
           }
         })
       )
-      if (i + 5 < dedupedCandidates.length) {
+      if (i + 5 < cappedCandidates.length) {
         await new Promise(resolve => setTimeout(resolve, 300))
       }
     }
@@ -270,7 +282,7 @@ No explanation, no preamble, no markdown fences. Only the JSON object.`,
 
     const scoringMsg = await anthropic.messages.create({
       model: 'claude-sonnet-4-6',
-      max_tokens: 4096,
+      max_tokens: 8192,
       system: `You are scoring X (Twitter) accounts as role models for a creator to engage with through commenting.
 
 THE CREATOR:
