@@ -37,12 +37,11 @@ interface Props {
 // ── Constants ──────────────────────────────────────────────────────────────
 
 const PRESETS = [
-  { label: 'Under 1K',    min: 0,       max: 1_000 },
-  { label: '1K – 10K',   min: 1_000,   max: 10_000 },
-  { label: '10K – 50K',  min: 10_000,  max: 50_000 },
-  { label: '50K – 150K', min: 50_000,  max: 150_000 },
-  { label: '150K – 500K',min: 150_000, max: 500_000 },
-  { label: '500K+',      min: 500_000, max: 10_000_000 },
+  { label: 'Under 5K',    min: 0,        max: 5_000 },
+  { label: '5K – 25K',   min: 5_000,    max: 25_000 },
+  { label: '25K – 100K', min: 25_000,   max: 100_000 },
+  { label: '100K – 500K',min: 100_000,  max: 500_000 },
+  { label: '500K+',       min: 500_000, max: 10_000_000 },
 ]
 
 // ── Utilities ──────────────────────────────────────────────────────────────
@@ -279,8 +278,8 @@ export default function RoleModelsClient({
   function handleFindWithFilters() {
     const min = filterMin.trim() !== '' ? Number(filterMin) : null
     const max = filterMax.trim() !== '' ? Number(filterMax) : null
-    const resolvedMin = min !== null ? min : max !== null ? 0 : 5000
-    const resolvedMax = max !== null ? max : min !== null ? 10_000_000 : 150_000
+    const resolvedMin = min !== null ? min : max !== null ? 0 : 1000
+    const resolvedMax = max !== null ? max : min !== null ? 10_000_000 : 500_000
     handleDiscover({ min: resolvedMin, max: resolvedMax })
   }
 
@@ -302,8 +301,8 @@ export default function RoleModelsClient({
   const minFilled = filterMin.trim() !== ''
   const maxFilled = filterMax.trim() !== ''
   const isDefaultValues =
-    (!minFilled || Number(filterMin) === 5000) &&
-    (!maxFilled || Number(filterMax) === 150_000)
+    (!minFilled || Number(filterMin) === 1000) &&
+    (!maxFilled || Number(filterMax) === 500_000)
   const findButtonSuffix = activePreset?.label
     ?? ((minFilled || maxFilled) && !isDefaultValues ? 'Custom range' : null)
 
@@ -407,7 +406,7 @@ export default function RoleModelsClient({
         >
           <div>
             <p className="text-sm font-medium text-[#9ca3af] group-hover:text-[#f5f5f5] transition-colors">Customise search</p>
-            <p className="text-xs text-[#9ca3af] mt-0.5">Default: 5,000 – 150,000 followers. Tap to customise.</p>
+            <p className="text-xs text-[#9ca3af] mt-0.5">Default: 1,000 – 500,000 followers. Tap to customise.</p>
           </div>
           <Chevron open={filterOpen} />
         </button>
@@ -419,7 +418,7 @@ export default function RoleModelsClient({
               <p className="text-sm text-[#9ca3af]">What size accounts do you want to engage with?</p>
             </div>
 
-            <p className="text-xs text-[#9ca3af]">Leave blank to use the default range of 5,000 – 150,000 followers.</p>
+            <p className="text-xs text-[#9ca3af]">Leave blank to use the default range of 1,000 – 500,000 followers.</p>
 
             <div className="flex gap-3">
               <div className="flex-1">
@@ -428,7 +427,7 @@ export default function RoleModelsClient({
                   type="number"
                   value={filterMin}
                   onChange={e => setFilterMin(e.target.value)}
-                  placeholder="5,000 (default)"
+                  placeholder="1,000 (default)"
                   min={0}
                   className="w-full px-3 py-2.5 bg-[#0f0f0f] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
                 />
@@ -439,7 +438,7 @@ export default function RoleModelsClient({
                   type="number"
                   value={filterMax}
                   onChange={e => setFilterMax(e.target.value)}
-                  placeholder="150,000 (default)"
+                  placeholder="500,000 (default)"
                   min={0}
                   className="w-full px-3 py-2.5 bg-[#0f0f0f] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
                 />

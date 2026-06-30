@@ -187,8 +187,8 @@ export async function POST(request: NextRequest) {
 
     const { primary_niche, sub_niche, content_angle, target_follower_description } = nicheProfile
 
-    let followerMin: number = profileRow?.follower_filter_min ?? 5000
-    let followerMax: number = profileRow?.follower_filter_max ?? 150000
+    let followerMin: number = profileRow?.follower_filter_min ?? 1000
+    let followerMax: number = profileRow?.follower_filter_max ?? 500000
     try {
       const body = await request.json()
       const bMin = body?.follower_min ?? body?.follower_filter_min
@@ -208,7 +208,31 @@ export async function POST(request: NextRequest) {
     const twitterHeaders = { 'x-api-key': process.env.TWITTER_API_KEY! }
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
-    // ── Step 1: Run 5 searches, extract unique handles from tweet authors ────
+    // ── Step 0: Ask Claude for the 2 best hashtags for this niche ───────────
+    let hashtagQueries: string[] = []
+    try {
+      const hashtagMsg = await anthropic.messages.create({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 100,
+        messages: [{
+          role: 'user',
+          content: `Given this creator profile, return the 2 most commonly used and relevant X (Twitter) hashtags for their niche. Return ONLY a JSON array of 2 strings, each string is just the hashtag with the # symbol. No explanation, no markdown. Example: ["#buildinpublic", "#indiehacker"]\n\nProfile: ${JSON.stringify(nicheProfile)}`,
+        }],
+      })
+      const hashtagText = hashtagMsg.content[0].type === 'text' ? hashtagMsg.content[0].text.trim() : '[]'
+      const hashtags: string[] = JSON.parse(hashtagText)
+      if (Array.isArray(hashtags) && hashtags.length >= 2) {
+        hashtagQueries = [
+          `${hashtags[0]} lang:en -is:retweet`,
+          `${hashtags[1]} lang:en -is:retweet`,
+        ]
+        console.log(`Hashtag queries: ${hashtagQueries.join(' | ')}`)
+      }
+    } catch {
+      // Hashtag generation failed — proceed with 5 keyword queries only
+    }
+
+    // ── Step 1: Run searches, extract unique handles from tweet authors ──────
     const nicheKeyword = primary_niche.split(/[/,]/)[0].trim()
     const contentKeyword = content_angle.toLowerCase()
     const targetKeyword = target_follower_description
@@ -224,28 +248,51 @@ export async function POST(request: NextRequest) {
       `${contentKeyword} lang:en -is:retweet`,
       `${nicheKeyword} OR ${subKeyword} lang:en -is:retweet`,
       `${targetKeyword} lang:en -is:retweet`,
+      ...hashtagQueries,
     ]
 
-    const searchResults = await Promise.all(
-      searchQueries.map(q =>
-        fetch(
-          `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(q)}&queryType=Latest`,
-          { headers: twitterHeaders }
-        )
-          .then(r => r.json())
-          .catch(() => null)
-      )
+    const candidateHandles = new Set<string>()
+
+    await Promise.all(
+      searchQueries.map(async q => {
+        try {
+          // Page 1
+          const res1 = await fetch(
+            `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(q)}&queryType=Latest`,
+            { headers: twitterHeaders }
+          )
+          if (!res1.ok) return
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const page1: any = await res1.json()
+          for (const tweet of extractRawTweets(page1)) {
+            const handle = extractHandleFromTweet(tweet)
+            if (handle) candidateHandles.add(handle)
+          }
+
+          // Page 2 — only if a cursor is present and has_next_page is not false
+          const cursor = page1?.data?.next_cursor ?? page1?.next_cursor ?? null
+          const hasNext = page1?.data?.has_next_page ?? page1?.has_next_page
+          if (cursor && hasNext !== false) {
+            const res2 = await fetch(
+              `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(q)}&queryType=Latest&cursor=${encodeURIComponent(cursor)}`,
+              { headers: twitterHeaders }
+            )
+            if (res2.ok) {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              const page2: any = await res2.json()
+              for (const tweet of extractRawTweets(page2)) {
+                const handle = extractHandleFromTweet(tweet)
+                if (handle) candidateHandles.add(handle)
+              }
+            }
+          }
+        } catch {
+          // Skip failed queries
+        }
+      })
     )
 
-    const candidateHandles = new Set<string>()
-    for (const result of searchResults) {
-      for (const tweet of extractRawTweets(result)) {
-        const handle = extractHandleFromTweet(tweet)
-        if (handle) candidateHandles.add(handle)
-      }
-    }
-
-    console.log(`Search complete: ${candidateHandles.size} unique authors found`)
+    console.log(`Search complete: ${candidateHandles.size} unique authors found across all pages`)
 
     if (candidateHandles.size === 0) {
       return NextResponse.json(
@@ -271,7 +318,6 @@ export async function POST(request: NextRequest) {
 
     const dedupedHandles = Array.from(candidateHandles)
       .filter(h => !excludedHandles.has(h))
-      .slice(0, 30) // cap before fetching /user/info
 
     console.log(`After dedup filter: ${dedupedHandles.length} remaining`)
 
@@ -447,7 +493,7 @@ Each object: { "x_handle": string, "composite_score": number (1-10), "reason": s
         return { ...c, postsPerWeek, finalRanking }
       })
       .sort((a, b) => b.finalRanking - a.finalRanking)
-      .slice(0, 12)
+      .slice(0, 20)
 
     if (topSuggestions.length === 0) {
       return NextResponse.json({

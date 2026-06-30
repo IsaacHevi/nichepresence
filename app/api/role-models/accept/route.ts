@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
       x_handle: suggestion.x_handle,
       display_name: suggestion.display_name,
       follower_count: suggestion.follower_count,
-      relevance_score: suggestion.relevance_score,
+      composite_score: suggestion.relevance_score,
     })
 
     if (insertError) {
