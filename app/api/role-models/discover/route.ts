@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
+import { NICHE_TAXONOMY } from '@/lib/niche-taxonomy'
 
 const TWITTER_BASE = 'https://api.twitterapi.io'
 
@@ -14,156 +15,44 @@ interface NicheProfile {
   voice_traits: string[]
 }
 
-interface RawTweet {
-  text?: string
-  isReply?: boolean
-  likeCount?: number
-  replyCount?: number
-  retweetCount?: number
-  createdAt?: string
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  author?: Record<string, any>
-  type?: string
+interface DbCandidate {
+  x_handle: string
+  display_name: string | null
+  follower_count: number
+  bio: string | null
+  profile_image_url: string | null
+  sub_niches: string[] | null
 }
 
-interface CandidateInfo {
-  handle: string
-  display_name: string
+interface VerifiedCandidate extends DbCandidate {
   follower_count: number
+  display_name: string
   bio: string
   profile_image_url: string
 }
 
-interface CandidateMetrics {
-  avg_likes: number
-  avg_replies: number
-  engagement_rate: number
-  posts_per_week: number
-  reply_to_like_ratio: number
-}
-
-interface CandidateWithMetrics extends CandidateInfo {
-  metrics: CandidateMetrics
-}
-
 interface ScoredCandidate {
   x_handle: string
-  composite_score: number
+  score: number
   reason: string
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────
-
-// Extract just enough from a search-result author to identify and dedup the account.
-// follower_count here is unreliable — real counts come from /user/info below.
-function extractHandleFromTweet(tweet: RawTweet): string | null {
-  const userName = tweet.author?.userName ?? tweet.author?.screen_name
-  return userName ? String(userName).toLowerCase() : null
-}
-
-// Parse a /twitter/user/info response into a verified CandidateInfo with real follower count.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractCandidateInfo(handle: string, data: any): CandidateInfo | null {
-  try {
-    // TwitterAPI.io /user/info returns { data: { id, name, userName, followers, ... } }
-    // The user object IS data.data — there is no data.data.user nesting.
-    const u = data?.data ?? null
-    if (!u?.userName) return null
-    return {
-      handle,
-      display_name: u.name ?? handle,
-      follower_count: Number(u.followers ?? u.followers_count ?? 0),
-      bio: u.description ?? '',
-      profile_image_url: u.profilePicture ?? u.profile_image_url_https ?? '',
-    }
-  } catch {
-    return null
-  }
-}
-
-function isOriginalPost(tweet: RawTweet): boolean {
-  if (tweet.isReply) return false
-  if (tweet.type === 'retweet') return false
-  if ((tweet.retweetCount ?? 0) > 0 && (tweet.text ?? '').startsWith('RT')) return false
-  return true
-}
-
-function getLikeCount(tweet: RawTweet): number {
-  return tweet.likeCount ?? 0
-}
-
-function getReplyCount(tweet: RawTweet): number {
-  return tweet.replyCount ?? 0
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractRawTweets(data: any): RawTweet[] {
-  return (
-    data?.data?.tweets ??
-    data?.tweets ??
-    data?.data?.timeline ??
-    data?.timeline ??
-    []
-  )
-}
-
-function calculateMetrics(tweets: RawTweet[], followerCount: number): CandidateMetrics {
-  const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
-  const originals = tweets.filter(isOriginalPost)
-
-  const recentOriginals = originals.filter(t => {
-    const ts = t.createdAt ? new Date(t.createdAt).getTime() : 0
-    return ts > oneWeekAgo
-  })
-
-  const totalLikes = originals.reduce((sum, t) => sum + getLikeCount(t), 0)
-  const totalReplies = originals.reduce((sum, t) => sum + getReplyCount(t), 0)
-  const avg_likes = originals.length > 0 ? totalLikes / originals.length : 0
-  const avg_replies = originals.length > 0 ? totalReplies / originals.length : 0
-  const engagement_rate =
-    followerCount > 0
-      ? Number(((avg_likes + avg_replies) / followerCount * 100).toFixed(2))
-      : 0
-  const reply_to_like_ratio = avg_likes > 0 ? avg_replies / avg_likes : 0
-
-  return {
-    avg_likes,
-    avg_replies,
-    engagement_rate,
-    posts_per_week: recentOriginals.length,
-    reply_to_like_ratio,
-  }
-}
-
-function frequencyScore(postsPerWeek: number): number {
-  if (postsPerWeek >= 7) return 10
-  if (postsPerWeek === 6) return 8
-  if (postsPerWeek === 5) return 7
-  if (postsPerWeek === 4) return 6
-  return 4 // 1-3 posts
 }
 
 // ── Route ──────────────────────────────────────────────────────────────────
 
 export async function POST(request: NextRequest) {
   try {
-    // ── Auth + profile + filter values ──────────────────────────────────────
-    const authHeader = request.headers.get('Authorization')
-    const token = authHeader?.replace('Bearer ', '').trim()
 
-    if (!token) {
-      return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
-    }
+    // ── Step 1: Auth + profile + follower filters ──────────────────────────
+
+    const token = request.headers.get('Authorization')?.replace('Bearer ', '').trim()
+    if (!token) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
 
     const supabaseAnon = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
     )
     const { data: { user }, error: authError } = await supabaseAnon.auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
-    }
+    if (authError || !user) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
 
     const supabaseAdmin = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -205,103 +94,48 @@ export async function POST(request: NextRequest) {
       // No body — use profile/default values
     }
 
-    const twitterHeaders = { 'x-api-key': process.env.TWITTER_API_KEY! }
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+    const twitterHeaders = { 'x-api-key': process.env.TWITTER_API_KEY! }
 
-    // ── Step 0: Ask Claude for the 2 best hashtags for this niche ───────────
-    let hashtagQueries: string[] = []
+    // ── Step 2: Match user to taxonomy ────────────────────────────────────
+
+    console.log('Matching niche profile to taxonomy...')
+
+    const taxonomyMsg = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 512,
+      system: `You are matching a creator's niche profile to a fixed taxonomy of broad niches and sub-niches. Given the creator's profile and the available taxonomy, return ONLY a valid JSON object with this shape:
+
+{ "broad_niche_keys": string[], "sub_niche_matches": string[] }
+
+broad_niche_keys should contain 1 or 2 keys from the taxonomy (e.g. "tech_saas") that best match the creator. Include 2 only if the creator genuinely spans two broad niches.
+
+sub_niche_matches should contain the exact sub-niche strings from the taxonomy (must match exactly as written in the taxonomy, character for character) that are closest to the creator's actual sub-niche. Include up to 4. If no sub-niche is a strong match, include the closest 1 or 2 anyway — never return an empty array.
+
+No explanation, no preamble, no markdown fences. Only the JSON object.`,
+      messages: [{
+        role: 'user',
+        content: JSON.stringify({ niche_profile: nicheProfile, taxonomy: NICHE_TAXONOMY }),
+      }],
+    })
+
+    const taxonomyRaw = taxonomyMsg.content[0].type === 'text' ? taxonomyMsg.content[0].text.trim() : '{}'
+    let taxonomyMatch: { broad_niche_keys: string[]; sub_niche_matches: string[] }
     try {
-      const hashtagMsg = await anthropic.messages.create({
-        model: 'claude-sonnet-4-6',
-        max_tokens: 100,
-        messages: [{
-          role: 'user',
-          content: `Given this creator profile, return the 2 most commonly used and relevant X (Twitter) hashtags for their niche. Return ONLY a JSON array of 2 strings, each string is just the hashtag with the # symbol. No explanation, no markdown. Example: ["#buildinpublic", "#indiehacker"]\n\nProfile: ${JSON.stringify(nicheProfile)}`,
-        }],
-      })
-      const hashtagText = hashtagMsg.content[0].type === 'text' ? hashtagMsg.content[0].text.trim() : '[]'
-      const hashtags: string[] = JSON.parse(hashtagText)
-      if (Array.isArray(hashtags) && hashtags.length >= 2) {
-        hashtagQueries = [
-          `${hashtags[0]} lang:en -is:retweet`,
-          `${hashtags[1]} lang:en -is:retweet`,
-        ]
-        console.log(`Hashtag queries: ${hashtagQueries.join(' | ')}`)
-      }
+      taxonomyMatch = JSON.parse(taxonomyRaw)
     } catch {
-      // Hashtag generation failed — proceed with 5 keyword queries only
-    }
-
-    // ── Step 1: Run searches, extract unique handles from tweet authors ──────
-    const nicheKeyword = primary_niche.split(/[/,]/)[0].trim()
-    const contentKeyword = content_angle.toLowerCase()
-    const targetKeyword = target_follower_description
-      .split(/\s+/)
-      .filter(w => w.length > 3)
-      .slice(0, 3)
-      .join(' ')
-    const subKeyword = sub_niche.split(/[/,\s]/)[0].trim()
-
-    const searchQueries = [
-      `${nicheKeyword} lang:en -is:retweet`,
-      `${sub_niche} lang:en -is:retweet`,
-      `${contentKeyword} lang:en -is:retweet`,
-      `${nicheKeyword} OR ${subKeyword} lang:en -is:retweet`,
-      `${targetKeyword} lang:en -is:retweet`,
-      ...hashtagQueries,
-    ]
-
-    const candidateHandles = new Set<string>()
-
-    await Promise.all(
-      searchQueries.map(async q => {
-        try {
-          // Page 1
-          const res1 = await fetch(
-            `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(q)}&queryType=Latest`,
-            { headers: twitterHeaders }
-          )
-          if (!res1.ok) return
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const page1: any = await res1.json()
-          for (const tweet of extractRawTweets(page1)) {
-            const handle = extractHandleFromTweet(tweet)
-            if (handle) candidateHandles.add(handle)
-          }
-
-          // Page 2 — only if a cursor is present and has_next_page is not false
-          const cursor = page1?.data?.next_cursor ?? page1?.next_cursor ?? null
-          const hasNext = page1?.data?.has_next_page ?? page1?.has_next_page
-          if (cursor && hasNext !== false) {
-            const res2 = await fetch(
-              `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(q)}&queryType=Latest&cursor=${encodeURIComponent(cursor)}`,
-              { headers: twitterHeaders }
-            )
-            if (res2.ok) {
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const page2: any = await res2.json()
-              for (const tweet of extractRawTweets(page2)) {
-                const handle = extractHandleFromTweet(tweet)
-                if (handle) candidateHandles.add(handle)
-              }
-            }
-          }
-        } catch {
-          // Skip failed queries
-        }
-      })
-    )
-
-    console.log(`Search complete: ${candidateHandles.size} unique authors found across all pages`)
-
-    if (candidateHandles.size === 0) {
+      console.error('Failed to parse taxonomy match:', taxonomyRaw)
       return NextResponse.json(
-        { error: 'Could not find candidate accounts for your niche. Try again later.' },
-        { status: 404 }
+        { error: 'Could not match your niche to our database. Please try again.' },
+        { status: 500 }
       )
     }
 
-    // ── Step 2: Remove already-added accounts ───────────────────────────────
+    const { broad_niche_keys, sub_niche_matches } = taxonomyMatch
+    console.log(`Taxonomy match: keys=[${broad_niche_keys.join(', ')}], sub-niches=[${sub_niche_matches.join(', ')}]`)
+
+    // ── Step 3: Query relevant niche tables ───────────────────────────────
+
     const [{ data: existingRoleModels }, { data: existingSuggestions }] = await Promise.all([
       supabaseAdmin.from('role_models').select('x_handle').eq('user_id', user.id),
       supabaseAdmin
@@ -316,118 +150,128 @@ export async function POST(request: NextRequest) {
       ...(existingSuggestions ?? []).map((r: { x_handle: string }) => r.x_handle.toLowerCase()),
     ])
 
-    const dedupedHandles = Array.from(candidateHandles)
-      .filter(h => !excludedHandles.has(h))
+    async function queryNicheTables(withSubNicheFilter: boolean): Promise<DbCandidate[]> {
+      const results: DbCandidate[] = []
 
-    console.log(`After dedup filter: ${dedupedHandles.length} remaining`)
+      for (const nicheKey of broad_niche_keys) {
+        const nicheEntry = NICHE_TAXONOMY[nicheKey as keyof typeof NICHE_TAXONOMY]
+        if (!nicheEntry) {
+          console.log(`Unknown niche key "${nicheKey}" — skipping`)
+          continue
+        }
 
-    // ── Step 3: Fetch /user/info in batches of 5 (avoids rate limiting) ────────
-    const verifiedMap = new Map<string, CandidateInfo>()
-    let firstResponseLogged = false
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let q = (supabaseAdmin as any)
+          .from(nicheEntry.table)
+          .select('x_handle, display_name, follower_count, bio, profile_image_url, sub_niches')
+          .gte('follower_count', followerMin)
+          .lte('follower_count', followerMax)
 
-    for (let i = 0; i < dedupedHandles.length; i += 5) {
-      const batch = dedupedHandles.slice(i, i + 5)
+        if (withSubNicheFilter) {
+          q = q.overlaps('sub_niches', sub_niche_matches)
+        }
+
+        const { data: rows, error: queryError } = await q
+        if (queryError) {
+          console.error(`Query error on ${nicheEntry.table}:`, queryError.message)
+          continue
+        }
+
+        const filtered = (rows ?? []).filter(
+          (r: DbCandidate) => !excludedHandles.has(r.x_handle.toLowerCase())
+        )
+        results.push(...filtered)
+      }
+
+      return results
+    }
+
+    let rawCandidates = await queryNicheTables(true)
+    console.log(`Database query returned ${rawCandidates.length} candidates`)
+
+    if (rawCandidates.length === 0) {
+      console.log('Zero results with sub_niche filter — broadening to follower range only...')
+      rawCandidates = await queryNicheTables(false)
+      console.log(`Broadened search, found ${rawCandidates.length} candidates`)
+
+      if (rawCandidates.length === 0) {
+        return NextResponse.json({
+          too_few: true,
+          error: 'No matching accounts found in our database yet for this niche. Try adding role models manually.',
+        })
+      }
+    }
+
+    // Deduplicate across tables (same handle may appear in multiple niche tables)
+    const seen = new Set<string>()
+    const dedupedCandidates = rawCandidates.filter(c => {
+      const h = c.x_handle.toLowerCase()
+      if (seen.has(h)) return false
+      seen.add(h)
+      return true
+    })
+
+    // ── Step 4: Verify candidates via TwitterAPI.io ───────────────────────
+
+    console.log(`Verifying ${dedupedCandidates.length} candidates via TwitterAPI.io...`)
+
+    const verifiedCandidates: VerifiedCandidate[] = []
+
+    for (let i = 0; i < dedupedCandidates.length; i += 5) {
+      const batch = dedupedCandidates.slice(i, i + 5)
       await Promise.all(
-        batch.map(async (handle) => {
+        batch.map(async (candidate) => {
           try {
             const res = await fetch(
-              `${TWITTER_BASE}/twitter/user/info?userName=${encodeURIComponent(handle)}`,
+              `${TWITTER_BASE}/twitter/user/info?userName=${encodeURIComponent(candidate.x_handle)}`,
               { headers: twitterHeaders }
             )
             if (!res.ok) {
-              console.log(`user/info HTTP ${res.status} for @${handle}`)
+              console.log(`Skipping @${candidate.x_handle}: user/info returned ${res.status}`)
               return
             }
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const data: any = await res.json()
-
-            // Log the raw shape of the first response so we can verify field names
-            if (!firstResponseLogged) {
-              firstResponseLogged = true
-              console.log('user/info sample response:', JSON.stringify(data).slice(0, 600))
+            // TwitterAPI.io /user/info: user object is at data.data directly
+            const u = data?.data ?? null
+            if (!u?.userName) {
+              console.log(`Skipping @${candidate.x_handle}: account not found or unavailable`)
+              return
             }
-
-            if (data?.data?.unavailable) return
-            const info = extractCandidateInfo(handle, data)
-            if (info) verifiedMap.set(handle, info)
+            verifiedCandidates.push({
+              ...candidate,
+              display_name: u.name ?? candidate.display_name ?? candidate.x_handle,
+              follower_count: Number(u.followers ?? u.followers_count ?? candidate.follower_count),
+              bio: u.description ?? candidate.bio ?? '',
+              profile_image_url: u.profilePicture ?? candidate.profile_image_url ?? '',
+            })
           } catch (e) {
-            console.log(`user/info error for @${handle}:`, e)
+            console.log(`Skipping @${candidate.x_handle}: fetch error — ${e}`)
           }
         })
       )
-      if (i + 5 < dedupedHandles.length) {
+      if (i + 5 < dedupedCandidates.length) {
         await new Promise(resolve => setTimeout(resolve, 300))
       }
     }
 
-    console.log(`User info fetched: ${verifiedMap.size} of ${dedupedHandles.length}`)
+    console.log(`Verified ${verifiedCandidates.length} of ${dedupedCandidates.length} candidates`)
 
-    // ── Step 4: Apply follower filter with verified data ─────────────────────
-    const afterFollowerFilter = Array.from(verifiedMap.values()).filter(
-      c => c.follower_count >= followerMin && c.follower_count <= followerMax
-    )
-    console.log(`After follower filter: ${afterFollowerFilter.length} remaining`)
-
-    if (afterFollowerFilter.length < 1) {
+    if (verifiedCandidates.length === 0) {
       return NextResponse.json({
         too_few: true,
-        error:
-          'We could not find enough accounts matching your filters. Try widening your follower count range.',
+        error: 'Could not verify any matching accounts. Please try again.',
       })
     }
 
-    // ── Step 5: Fetch recent tweets for up to 15 survivors ──────────────────
-    const rangeMiddle = (followerMin + followerMax) / 2
-    const toFetch = afterFollowerFilter.length > 15
-      ? [...afterFollowerFilter]
-          .sort((a, b) =>
-            Math.abs(a.follower_count - rangeMiddle) - Math.abs(b.follower_count - rangeMiddle)
-          )
-          .slice(0, 15)
-      : afterFollowerFilter
+    // ── Step 5: Score with Claude ─────────────────────────────────────────
 
-    console.log(`Fetching recent tweets for ${toFetch.length} candidates`)
+    console.log(`Scoring ${verifiedCandidates.length} candidates with Claude...`)
 
-    const tweetMap = new Map<string, RawTweet[]>()
-    await Promise.all(
-      toFetch.map(async (candidate) => {
-        try {
-          const query = `from:${candidate.handle} -filter:retweets -filter:replies`
-          const res = await fetch(
-            `${TWITTER_BASE}/twitter/tweet/advanced_search?query=${encodeURIComponent(query)}&queryType=Latest`,
-            { headers: twitterHeaders }
-          )
-          if (!res.ok) return
-          const data = await res.json()
-          tweetMap.set(candidate.handle, extractRawTweets(data).slice(0, 20))
-        } catch {
-          // Treated as inactive below
-        }
-      })
-    )
-
-    // ── Step 6: Activity filter — drop accounts with 0 posts in last 7 days ─
-    const candidatesWithMetrics: CandidateWithMetrics[] = toFetch
-      .map(c => ({
-        ...c,
-        metrics: calculateMetrics(tweetMap.get(c.handle) ?? [], c.follower_count),
-      }))
-      .filter(c => c.metrics.posts_per_week > 0)
-
-    console.log(`After activity filter: ${candidatesWithMetrics.length} remaining`)
-
-    if (candidatesWithMetrics.length < 1) {
-      return NextResponse.json({
-        too_few: true,
-        error:
-          'We could not find enough active accounts matching your filters. Try widening your follower count range.',
-      })
-    }
-
-    // ── Step 7: Score with Claude ────────────────────────────────────────────
-    console.log(`Sending ${candidatesWithMetrics.length} candidates to Claude`)
-
-    const systemPrompt = `You are selecting role model accounts for an X (Twitter) creator to engage with through commenting.
+    const scoringMsg = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 4096,
+      system: `You are scoring X (Twitter) accounts as role models for a creator to engage with through commenting.
 
 THE CREATOR:
 - Primary niche: ${primary_niche}
@@ -435,83 +279,56 @@ THE CREATOR:
 - Content angle: ${content_angle}
 - Dream follower: ${target_follower_description}
 
-IMPORTANT: Be inclusive, not exclusive. An account does not need to be in the exact same niche — it just needs to attract a similar type of person or exist in an adjacent space where the creator's dream followers would also hang out. A SaaS founder should see not just other SaaS accounts but also app entrepreneurs, startup coaches, productivity builders, developer advocates, and anyone else whose audience overlaps with ambitious builders.
+For each account, score 1 to 10 based on how well their content and audience align with this creator's goals. Consider their bio, their tagged sub-niches, and their follower count relative to the creator's stated preferences.
 
-For each account, score it 1 to 10:
-- 8 to 10: Strong match — same or adjacent space, audience very likely to overlap
-- 5 to 7: Decent match — different angle but similar audience type
-- 1 to 4: Weak match — too far removed, audience unlikely to care about the creator
-
-Keep ALL accounts with a score of 4 or above. Only exclude genuinely irrelevant accounts.
-
-Return ONLY a valid JSON array. No explanation, no preamble, no markdown fences.
-Each object: { "x_handle": string, "composite_score": number (1-10), "reason": string (one sentence, max 15 words) }`
-
-    const accountList = candidatesWithMetrics.map(c => ({
-      x_handle: c.handle,
-      display_name: c.display_name,
-      follower_count: c.follower_count,
-      bio: c.bio,
-      avg_likes: c.metrics.avg_likes,
-      avg_replies: c.metrics.avg_replies,
-      engagement_rate: c.metrics.engagement_rate,
-      posts_per_week: c.metrics.posts_per_week,
-      reply_to_like_ratio: Number(c.metrics.reply_to_like_ratio.toFixed(3)),
-    }))
-
-    const scoreMsg = await anthropic.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 2048,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: JSON.stringify(accountList) }],
+Return ONLY a valid JSON array. No explanation, no markdown fences.
+Each object: { "x_handle": string, "score": number (1-10), "reason": string (one sentence, max 15 words) }`,
+      messages: [{
+        role: 'user',
+        content: JSON.stringify(
+          verifiedCandidates.map(c => ({
+            x_handle: c.x_handle,
+            display_name: c.display_name,
+            follower_count: c.follower_count,
+            bio: c.bio,
+            sub_niches: c.sub_niches,
+          }))
+        ),
+      }],
     })
 
-    const rawText = scoreMsg.content[0].type === 'text' ? scoreMsg.content[0].text : ''
+    const scoringRaw = scoringMsg.content[0].type === 'text' ? scoringMsg.content[0].text.trim() : '[]'
     let scoredCandidates: ScoredCandidate[]
     try {
-      scoredCandidates = JSON.parse(rawText)
+      scoredCandidates = JSON.parse(scoringRaw)
     } catch {
-      console.error('Failed to parse Claude scoring response:', rawText)
+      console.error('Failed to parse Claude scoring response:', scoringRaw)
       return NextResponse.json(
         { error: 'Could not score candidates. Please try again.' },
         { status: 500 }
       )
     }
 
-    const aboveThreshold = scoredCandidates.filter(c => c.composite_score >= 4)
-    console.log(`After Claude scoring: ${aboveThreshold.length} above threshold`)
+    console.log(`Claude scored ${scoredCandidates.length} candidates`)
 
-    // ── Step 8: Rank by combined score, select top 12, save ─────────────────
-    const infoLookup = new Map(candidatesWithMetrics.map(c => [c.handle, c]))
+    // ── Step 6: Sort, save top 20, return ────────────────────────────────
 
-    const topSuggestions = aboveThreshold
-      .map(c => {
-        const info = infoLookup.get(c.x_handle.toLowerCase())
-        const postsPerWeek = info?.metrics.posts_per_week ?? 1
-        const freqScore = frequencyScore(postsPerWeek)
-        const finalRanking = (c.composite_score * 0.7) + (freqScore * 0.3)
-        return { ...c, postsPerWeek, finalRanking }
-      })
-      .sort((a, b) => b.finalRanking - a.finalRanking)
+    const verifiedMap = new Map(verifiedCandidates.map(c => [c.x_handle.toLowerCase(), c]))
+
+    const top20 = [...scoredCandidates]
+      .sort((a, b) => b.score - a.score)
       .slice(0, 20)
 
-    if (topSuggestions.length === 0) {
-      return NextResponse.json({
-        too_few: true,
-        error:
-          'We could not find enough accounts matching your filters. Try widening your follower count range.',
-      })
-    }
+    console.log(`Saving top ${top20.length} suggestions to database...`)
 
-    const rowsToInsert = topSuggestions.map(({ x_handle, composite_score, reason, postsPerWeek }) => {
-      const info = infoLookup.get(x_handle.toLowerCase())
+    const rowsToInsert = top20.map(({ x_handle, score, reason }) => {
+      const info = verifiedMap.get(x_handle.toLowerCase())
       return {
         user_id: user.id,
         x_handle,
         display_name: info?.display_name ?? x_handle,
         follower_count: info?.follower_count ?? 0,
-        relevance_score: composite_score,
-        posts_per_week: postsPerWeek,
+        relevance_score: score,
         reason,
         status: 'pending' as const,
       }
@@ -533,10 +350,10 @@ Each object: { "x_handle": string, "composite_score": number (1-10), "reason": s
     return NextResponse.json({
       suggestions: (inserted ?? []).map(row => ({
         ...row,
-        profile_image_url: infoLookup.get(row.x_handle.toLowerCase())?.profile_image_url ?? '',
-        metrics: infoLookup.get(row.x_handle.toLowerCase())?.metrics,
+        profile_image_url: verifiedMap.get(row.x_handle.toLowerCase())?.profile_image_url ?? '',
       })),
     })
+
   } catch (err) {
     console.error('discover error:', err)
     return NextResponse.json(
