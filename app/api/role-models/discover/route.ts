@@ -150,7 +150,7 @@ No explanation, no preamble, no markdown fences. Only the JSON object.`,
       ...(existingSuggestions ?? []).map((r: { x_handle: string }) => r.x_handle.toLowerCase()),
     ])
 
-    async function queryNicheTables(withSubNicheFilter: boolean): Promise<DbCandidate[]> {
+    const queryNicheTables = async (withSubNicheFilter: boolean): Promise<DbCandidate[]> => {
       const results: DbCandidate[] = []
 
       for (const nicheKey of broad_niche_keys) {
