@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import CommentCard from './CommentCard'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -52,6 +52,10 @@ export default function CommentSection({ open, postId, postContent, postAuthorHa
   const [comments, setComments] = useState<CommentsData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Guards against React Strict Mode's dev-mode double-invoke of effects (and any
+  // other double-fire path) launching two concurrent generate requests for one
+  // mount — a ref survives that double-invoke without resetting, unlike state.
+  const hasFetchedRef = useRef(false)
 
   const fetchComments = useCallback(async () => {
     setLoading(true)
@@ -81,7 +85,8 @@ export default function CommentSection({ open, postId, postContent, postAuthorHa
   }, [postId, postContent, postAuthorHandle])
 
   useEffect(() => {
-    if (open && comments === null && !loading && !error) {
+    if (open && comments === null && !hasFetchedRef.current) {
+      hasFetchedRef.current = true
       fetchComments()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

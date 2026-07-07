@@ -161,6 +161,22 @@ Format: { "insight": "string", "experience": "string", "contrast": "string" }`,
       .select()
       .single()
 
+    if (insertError?.code === '23505') {
+      // Unique constraint hit — a concurrent request for the same post already won
+      // the insert (e.g. two tabs, or a rapid close/reopen). Return that row instead
+      // of erroring or creating a duplicate.
+      const { data: raceWinner } = await supabase
+        .from('generated_comments')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('post_id', post_id)
+        .single()
+
+      if (raceWinner) {
+        return NextResponse.json({ cached: true, ...raceWinner })
+      }
+    }
+
     if (insertError || !inserted) {
       console.error('Failed to save generated comments:', insertError)
       return NextResponse.json(
