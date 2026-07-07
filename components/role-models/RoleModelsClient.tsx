@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -23,6 +23,8 @@ interface Suggestion {
   follower_count: number | null
   relevance_score: number | null
   reason: string | null
+  profile_image_url: string | null
+  sub_niches: string[] | null
   status: string
   suggested_at: string
 }
@@ -61,7 +63,17 @@ async function getToken(): Promise<string | null> {
 
 // ── Sub-components ─────────────────────────────────────────────────────────
 
-function Avatar({ name }: { name: string }) {
+function Avatar({ name, imageUrl }: { name: string; imageUrl?: string | null }) {
+  if (imageUrl) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return (
+      <img
+        src={imageUrl}
+        alt={name}
+        className="w-10 h-10 rounded-full object-cover flex-shrink-0 select-none"
+      />
+    )
+  }
   return (
     <div className="w-10 h-10 rounded-full bg-[#7c3aed]/20 text-[#7c3aed] flex items-center justify-center font-semibold text-sm flex-shrink-0 select-none">
       {name?.charAt(0).toUpperCase() ?? '?'}
@@ -69,15 +81,41 @@ function Avatar({ name }: { name: string }) {
   )
 }
 
-function ScoreDots({ score }: { score: number | null }) {
-  const filled = Math.min(Math.max(score ?? 0, 0), 10)
+function ExternalLinkIcon() {
   return (
-    <div className="flex items-center gap-0.5">
-      {Array.from({ length: 10 }).map((_, i) => (
-        <div key={i} className={`w-1.5 h-1.5 rounded-full ${i < filled ? 'bg-[#7c3aed]' : 'bg-[#2a2a2a]'}`} />
-      ))}
-      <span className="ml-1.5 text-xs text-[#9ca3af]">{filled}/10</span>
-    </div>
+    <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7.5 4.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3" />
+      <path d="M9.5 4.5h6v6" />
+      <path d="M15.5 4.5l-7 7" />
+    </svg>
+  )
+}
+
+function ViewOnXLink({ handle, variant = 'icon' }: { handle: string; variant?: 'icon' | 'text' }) {
+  const href = `https://x.com/${handle}`
+  if (variant === 'text') {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-sm font-medium text-[#9ca3af] hover:text-[#7c3aed] transition-colors flex items-center gap-1"
+      >
+        View on X <ExternalLinkIcon />
+      </a>
+    )
+  }
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`View @${handle} on X`}
+      title="View on X"
+      className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded text-[#9ca3af] hover:text-[#7c3aed] hover:bg-[#7c3aed]/10 transition-colors"
+    >
+      <ExternalLinkIcon />
+    </a>
   )
 }
 
@@ -108,6 +146,7 @@ export default function RoleModelsClient({
   const [isDiscovering, setIsDiscovering] = useState(false)
   const [discoverError, setDiscoverError] = useState<string | null>(null)
   const [tooFew, setTooFew] = useState(false)
+  const [hasSearched, setHasSearched] = useState(initialSuggestions.length > 0)
 
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterMin, setFilterMin] = useState(initialFilterMin != null ? String(initialFilterMin) : '')
@@ -122,10 +161,11 @@ export default function RoleModelsClient({
   const [rejectingId, setRejectingId] = useState<string | null>(null)
   const [fadingIds, setFadingIds] = useState<Set<string>>(new Set())
 
-  const handleDiscover = useCallback(async (opts?: { min?: number; max?: number }) => {
+  const handleDiscover = useCallback(async (opts?: { min?: number; max?: number; append?: boolean }) => {
     setIsDiscovering(true)
     setDiscoverError(null)
     setTooFew(false)
+    setHasSearched(true)
     const token = await getToken()
     if (!token) {
       setDiscoverError('Session expired. Please log in again.')
@@ -149,19 +189,12 @@ export default function RoleModelsClient({
     }
     if (data.too_few) {
       setTooFew(true)
-      setFilterOpen(true)
+      if (!opts?.append) setFilterOpen(true)
       setIsDiscovering(false)
       return
     }
-    setSuggestions(data.suggestions ?? [])
+    setSuggestions(prev => opts?.append ? [...prev, ...(data.suggestions ?? [])] : (data.suggestions ?? []))
     setIsDiscovering(false)
-  }, [])
-
-  useEffect(() => {
-    if (initialSuggestions.length === 0) {
-      handleDiscover()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function fadeOut(id: string, then: () => void) {
@@ -275,12 +308,20 @@ export default function RoleModelsClient({
     setManualHandle('')
   }
 
-  function handleFindWithFilters() {
+  function resolveFilters() {
     const min = filterMin.trim() !== '' ? Number(filterMin) : null
     const max = filterMax.trim() !== '' ? Number(filterMax) : null
-    const resolvedMin = min !== null ? min : max !== null ? 0 : 1000
-    const resolvedMax = max !== null ? max : min !== null ? 10_000_000 : 500_000
-    handleDiscover({ min: resolvedMin, max: resolvedMax })
+    const resolvedMin = min !== null ? min : max !== null ? 0 : 5000
+    const resolvedMax = max !== null ? max : min !== null ? 10_000_000 : 20_000
+    return { min: resolvedMin, max: resolvedMax }
+  }
+
+  function handleFindWithFilters() {
+    handleDiscover(resolveFilters())
+  }
+
+  function handleFindMore() {
+    handleDiscover({ ...resolveFilters(), append: true })
   }
 
   function applyPreset(min: number, max: number) {
@@ -301,8 +342,8 @@ export default function RoleModelsClient({
   const minFilled = filterMin.trim() !== ''
   const maxFilled = filterMax.trim() !== ''
   const isDefaultValues =
-    (!minFilled || Number(filterMin) === 1000) &&
-    (!maxFilled || Number(filterMax) === 500_000)
+    (!minFilled || Number(filterMin) === 5000) &&
+    (!maxFilled || Number(filterMax) === 20_000)
   const findButtonSuffix = activePreset?.label
     ?? ((minFilled || maxFilled) && !isDefaultValues ? 'Custom range' : null)
 
@@ -364,18 +405,21 @@ export default function RoleModelsClient({
                       <p className="font-medium text-[#f5f5f5] text-sm truncate">{rm.display_name ?? rm.x_handle}</p>
                       <p className="text-xs text-[#9ca3af]">@{rm.x_handle}</p>
                     </div>
-                    <button
-                      onClick={() => handleRemove(rm.id)}
-                      disabled={removingId === rm.id}
-                      aria-label="Remove"
-                      className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded text-[#9ca3af] hover:text-[#ef4444] hover:bg-[#ef4444]/10 transition-colors disabled:opacity-40"
-                    >
-                      {removingId === rm.id ? <Spinner size="xs" /> : (
-                        <svg viewBox="0 0 10 10" width="10" height="10" fill="currentColor">
-                          <path d="M5.707 5l2.647-2.646a.5.5 0 0 0-.708-.708L5 4.293 2.354 1.646a.5.5 0 1 0-.708.708L4.293 5 1.646 7.646a.5.5 0 0 0 .708.708L5 5.707l2.646 2.647a.5.5 0 0 0 .708-.708L5.707 5z" />
-                        </svg>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <ViewOnXLink handle={rm.x_handle} />
+                      <button
+                        onClick={() => handleRemove(rm.id)}
+                        disabled={removingId === rm.id}
+                        aria-label="Remove"
+                        className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded text-[#9ca3af] hover:text-[#ef4444] hover:bg-[#ef4444]/10 transition-colors disabled:opacity-40"
+                      >
+                        {removingId === rm.id ? <Spinner size="xs" /> : (
+                          <svg viewBox="0 0 10 10" width="10" height="10" fill="currentColor">
+                            <path d="M5.707 5l2.647-2.646a.5.5 0 0 0-.708-.708L5 4.293 2.354 1.646a.5.5 0 1 0-.708.708L4.293 5 1.646 7.646a.5.5 0 0 0 .708.708L5 5.707l2.646 2.647a.5.5 0 0 0 .708-.708L5.707 5z" />
+                          </svg>
+                        )}
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-[#9ca3af]">
                     <div>
@@ -398,6 +442,41 @@ export default function RoleModelsClient({
         )}
       </div>
 
+      {/* ── Add manually ── */}
+      <div className="border-2 border-[#7c3aed]/40 bg-[#7c3aed]/5 rounded-xl p-5 space-y-4" id="add-manually">
+        <div>
+          <h2 className="text-lg font-semibold text-[#f5f5f5]">Add manually</h2>
+          <p className="text-sm text-[#9ca3af] mt-1">
+            The most reliable way to build your list right now. Know a specific account you want to
+            monitor? Add them directly.
+          </p>
+        </div>
+        <form onSubmit={handleAddManual} className="flex gap-2 max-w-md">
+          <input
+            type="text"
+            value={manualHandle}
+            onChange={e => { setManualHandle(e.target.value); setManualError(null) }}
+            placeholder="@handle"
+            className="flex-1 px-4 py-2.5 bg-[#0f0f0f] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
+          />
+          <button
+            type="submit"
+            disabled={isAddingManual || !manualHandle.trim()}
+            className="px-4 py-2.5 bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 flex-shrink-0"
+          >
+            {isAddingManual ? <><Spinner /> Adding…</> : 'Add account'}
+          </button>
+        </form>
+        {manualError && <p className="text-[#ef4444] text-sm">{manualError}</p>}
+      </div>
+
+      {/* ── Divider ── */}
+      <div className="flex items-center gap-3">
+        <div className="h-px flex-1 bg-[#2a2a2a]" />
+        <span className="text-xs text-[#9ca3af] uppercase tracking-wide">Or search for suggestions</span>
+        <div className="h-px flex-1 bg-[#2a2a2a]" />
+      </div>
+
       {/* ── Filter section ── */}
       <div className="border border-[#2a2a2a] rounded-xl overflow-hidden">
         <button
@@ -406,7 +485,7 @@ export default function RoleModelsClient({
         >
           <div>
             <p className="text-sm font-medium text-[#9ca3af] group-hover:text-[#f5f5f5] transition-colors">Customise search</p>
-            <p className="text-xs text-[#9ca3af] mt-0.5">Default: 1,000 – 500,000 followers. Tap to customise.</p>
+            <p className="text-xs text-[#9ca3af] mt-0.5">Default: 5,000 – 20,000 followers. Tap to customise.</p>
           </div>
           <Chevron open={filterOpen} />
         </button>
@@ -418,7 +497,7 @@ export default function RoleModelsClient({
               <p className="text-sm text-[#9ca3af]">What size accounts do you want to engage with?</p>
             </div>
 
-            <p className="text-xs text-[#9ca3af]">Leave blank to use the default range of 1,000 – 500,000 followers.</p>
+            <p className="text-xs text-[#9ca3af]">Leave blank to use the default range of 5,000 – 20,000 followers.</p>
 
             <div className="flex gap-3">
               <div className="flex-1">
@@ -427,7 +506,7 @@ export default function RoleModelsClient({
                   type="number"
                   value={filterMin}
                   onChange={e => setFilterMin(e.target.value)}
-                  placeholder="1,000 (default)"
+                  placeholder="5,000 (default)"
                   min={0}
                   className="w-full px-3 py-2.5 bg-[#0f0f0f] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
                 />
@@ -438,7 +517,7 @@ export default function RoleModelsClient({
                   type="number"
                   value={filterMax}
                   onChange={e => setFilterMax(e.target.value)}
-                  placeholder="500,000 (default)"
+                  placeholder="20,000 (default)"
                   min={0}
                   className="w-full px-3 py-2.5 bg-[#0f0f0f] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
                 />
@@ -477,38 +556,41 @@ export default function RoleModelsClient({
       </div>
 
       {/* ── Suggestions ── */}
-      <div className="space-y-4" id="suggestions">
+      <div className="space-y-4 pb-8" id="suggestions">
         <div>
-          <h2 className="text-base font-semibold text-[#f5f5f5]">Suggested for you</h2>
-          <p className="text-sm text-[#9ca3af] mt-0.5">Based on your niche profile. Accept the ones that feel right.</p>
+          <h2 className="text-xl font-semibold text-[#f5f5f5]">Suggested for you</h2>
+          <p className="text-base text-[#9ca3af] mt-1">Based on your niche profile. Accept the ones that feel right.</p>
+          <p className="text-sm text-[#9ca3af]/70 mt-2 italic leading-relaxed max-w-xl">
+            Our search algorithm isn&apos;t the best just yet, so for the best results right now we
+            recommend adding accounts manually that you already know and trust. We&apos;re constantly
+            working to improve it.
+          </p>
         </div>
 
-        {isDiscovering ? (
-          <div className="border border-[#2a2a2a] rounded-xl p-12 flex items-center justify-center gap-3 text-[#9ca3af] text-sm">
+        {isDiscovering && suggestions.length === 0 ? (
+          <div className="border border-[#2a2a2a] rounded-xl p-12 flex items-center justify-center gap-3 text-[#9ca3af] text-base">
             <Spinner />
             Finding the best accounts for your niche…
           </div>
-        ) : tooFew ? (
-          <div className="border border-[#2a2a2a] rounded-xl p-10 text-center space-y-2">
-            <p className="text-[#f5f5f5] text-sm font-medium">Not enough matches found</p>
-            <p className="text-[#9ca3af] text-sm leading-relaxed max-w-sm mx-auto">
-              We couldn&apos;t find enough accounts with those settings. Try widening your follower count range or using different presets.
-            </p>
-          </div>
-        ) : suggestions.length === 0 ? (
+        ) : !hasSearched ? (
           <div className="border border-[#2a2a2a] rounded-xl p-10 text-center space-y-4">
-            <p className="text-[#9ca3af] text-sm">No more suggestions right now.</p>
+            <p className="text-[#9ca3af] text-base">Ready to find role models based on your niche profile?</p>
             <button
               onClick={() => handleDiscover()}
               className="inline-flex items-center gap-2 px-4 py-2 bg-[#7c3aed] hover:bg-[#6d28d9] text-white text-sm font-medium rounded-lg transition-colors"
             >
-              Find more accounts
+              Find Role Models
             </button>
             {discoverError && <p className="text-[#ef4444] text-sm">{discoverError}</p>}
           </div>
         ) : (
           <div className="space-y-3">
             {discoverError && <p className="text-[#ef4444] text-sm">{discoverError}</p>}
+            {suggestions.length === 0 && !tooFew && (
+              <div className="border border-[#2a2a2a] rounded-xl p-10 text-center">
+                <p className="text-[#9ca3af] text-base">No suggestions found yet. Try a different follower range.</p>
+              </div>
+            )}
             {suggestions.map(suggestion => (
               <div
                 key={suggestion.id}
@@ -517,32 +599,41 @@ export default function RoleModelsClient({
                 }`}
               >
                 <div className="flex items-start gap-3">
-                  <Avatar name={suggestion.display_name ?? suggestion.x_handle} />
+                  <Avatar name={suggestion.display_name ?? suggestion.x_handle} imageUrl={suggestion.profile_image_url} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="font-medium text-[#f5f5f5] text-sm truncate">{suggestion.display_name ?? suggestion.x_handle}</p>
-                        <p className="text-xs text-[#9ca3af]">@{suggestion.x_handle}</p>
+                        <p className="font-medium text-[#f5f5f5] text-base truncate">{suggestion.display_name ?? suggestion.x_handle}</p>
+                        <p className="text-sm text-[#9ca3af]">@{suggestion.x_handle}</p>
                       </div>
-                      <span className="text-xs text-[#9ca3af] flex-shrink-0">{formatCount(suggestion.follower_count)} followers</span>
+                      <span className="text-sm text-[#9ca3af] flex-shrink-0">{formatCount(suggestion.follower_count)} followers</span>
                     </div>
-                    {suggestion.reason && (
-                      <p className="mt-2 text-sm text-[#9ca3af] italic leading-snug">&ldquo;{suggestion.reason}&rdquo;</p>
+                    {suggestion.sub_niches && suggestion.sub_niches.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {suggestion.sub_niches.map(tag => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 text-xs font-medium text-[#9ca3af] bg-[#2a2a2a] rounded-full"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
                     )}
-                    <div className="mt-3 flex items-center justify-between gap-3">
-                      <ScoreDots score={suggestion.relevance_score} />
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <ViewOnXLink handle={suggestion.x_handle} variant="text" />
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => handleReject(suggestion.id)}
                           disabled={rejectingId === suggestion.id || acceptingId === suggestion.id}
-                          className="px-3 py-1.5 text-xs font-medium text-[#9ca3af] hover:text-[#f5f5f5] bg-[#2a2a2a] hover:bg-[#333] rounded-lg transition-colors disabled:opacity-40 flex items-center gap-1.5"
+                          className="px-3 py-1.5 text-sm font-medium text-[#9ca3af] hover:text-[#f5f5f5] bg-[#2a2a2a] hover:bg-[#333] rounded-lg transition-colors disabled:opacity-40 flex items-center gap-1.5"
                         >
                           {rejectingId === suggestion.id ? <><Spinner size="xs" /> Skipping…</> : '✗ Skip'}
                         </button>
                         <button
                           onClick={() => handleAccept(suggestion)}
                           disabled={acceptingId === suggestion.id || rejectingId === suggestion.id}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-[#7c3aed] hover:bg-[#6d28d9] rounded-lg transition-colors disabled:opacity-40 flex items-center gap-1.5"
+                          className="px-3 py-1.5 text-sm font-medium text-white bg-[#7c3aed] hover:bg-[#6d28d9] rounded-lg transition-colors disabled:opacity-40 flex items-center gap-1.5"
                         >
                           {acceptingId === suggestion.id ? <><Spinner size="xs" /> Adding…</> : '✓ Add'}
                         </button>
@@ -552,34 +643,30 @@ export default function RoleModelsClient({
                 </div>
               </div>
             ))}
+            {tooFew ? (
+              <div className="border border-[#2a2a2a] rounded-xl p-6 text-center space-y-2">
+                <p className="text-[#f5f5f5] text-base font-medium">Not enough matches found</p>
+                <p className="text-[#9ca3af] text-base leading-relaxed max-w-sm mx-auto">
+                  We couldn&apos;t find enough accounts with those settings. Try widening your follower count range, using different presets, or add accounts manually above.
+                </p>
+              </div>
+            ) : (
+              <div className="flex justify-center pt-2">
+                <button
+                  onClick={handleFindMore}
+                  disabled={isDiscovering}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors"
+                >
+                  {isDiscovering
+                    ? <><Spinner /> Finding more…</>
+                    : suggestions.length > 0 ? 'Find 15 more accounts' : 'Find Role Models'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* ── Add manually ── */}
-      <div className="space-y-4 pb-8" id="add-manually">
-        <div>
-          <h2 className="text-base font-semibold text-[#f5f5f5]">Add manually</h2>
-          <p className="text-sm text-[#9ca3af] mt-0.5">Know a specific account you want to monitor? Add them directly.</p>
-        </div>
-        <form onSubmit={handleAddManual} className="flex gap-2 max-w-md">
-          <input
-            type="text"
-            value={manualHandle}
-            onChange={e => { setManualHandle(e.target.value); setManualError(null) }}
-            placeholder="@handle"
-            className="flex-1 px-4 py-2.5 bg-[#1a1a1a] border border-[#2a2a2a] focus:border-[#7c3aed] rounded-lg text-[#f5f5f5] placeholder-[#9ca3af] text-sm outline-none transition-colors"
-          />
-          <button
-            type="submit"
-            disabled={isAddingManual || !manualHandle.trim()}
-            className="px-4 py-2.5 bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 flex-shrink-0"
-          >
-            {isAddingManual ? <><Spinner /> Adding…</> : 'Add account'}
-          </button>
-        </form>
-        {manualError && <p className="text-[#ef4444] text-sm">{manualError}</p>}
-      </div>
     </div>
   )
 }

@@ -37,6 +37,10 @@ operating context for every other AI feature in the product. Every Claude API ca
 references it.
 
 ### 2. Role Model Discovery
+Role model discovery is powered entirely by NichePresence's internal Supabase database.
+TwitterAPI.io is NOT used for discovery or scoring. The only TwitterAPI.io call in the
+role model flow is in the manual-add route to verify that a user-entered handle exists.
+
 Finds X accounts that are the right size for the user to get noticed — not so big the
 user's comment disappears, not so small the audience isn't worth engaging. Criteria:
 - Follower count: 3,000 to 200,000
@@ -597,7 +601,8 @@ The product is built in this sequence. Do not skip phases or build out of order.
 | 7 | Paddle payments — checkout, webhook, paywall | Test card completes, plan upgrades |
 | 8 | Launch | Full flow works end to end for a new user |
 
-Current phase: **Phase 2 — Onboarding Flow** (in progress)
+Current phase: **Phase 3 — Role model discovery rebuilt on internal database. Discovery
+uses no external API calls. Manual add still verifies handles via TwitterAPI.io.**
 
 Update this line as each phase is completed.
 

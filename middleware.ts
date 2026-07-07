@@ -1,6 +1,14 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
+// Pages under the (dashboard) route group — listed explicitly since the
+// route group itself adds no URL segment, so these don't share a prefix.
+const PROTECTED_ROUTES = ['/discover', '/role-models', '/role-models-feed']
+
+function isProtectedRoute(pathname: string): boolean {
+  return PROTECTED_ROUTES.some(route => pathname === route || pathname.startsWith(`${route}/`))
+}
+
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
 
@@ -29,7 +37,7 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   // Protect dashboard routes
-  if (pathname.startsWith('/dashboard')) {
+  if (isProtectedRoute(pathname)) {
     if (!user) {
       return NextResponse.redirect(new URL('/login', request.url))
     }
@@ -53,7 +61,7 @@ export async function middleware(request: NextRequest) {
       .eq('id', user.id)
       .single()
 
-    const destination = profile?.onboarding_complete ? '/dashboard' : '/onboarding'
+    const destination = profile?.onboarding_complete ? '/discover' : '/onboarding'
     return NextResponse.redirect(new URL(destination, request.url))
   }
 
