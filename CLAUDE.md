@@ -21,55 +21,21 @@ hits post manually. This is not an automation tool. It is a co-pilot.
 
 ---
 
-## The Five Core Features
+## Current product scope (MVP)
 
-### 1. Niche Profiling
-Scans the user's X account (no OAuth needed — public data only, using their handle) or
-conducts a structured intake interview if they prefer, to identify:
-- Primary niche
-- Sub-niche
-- Content angle (educator, builder-in-public, contrarian, curator, etc.)
-- Target follower description
-- Voice traits (how they write — tone, sentence length, humor, formality)
+NichePresence currently has two active features:
 
-The output is a Niche Profile Card stored as JSONB in the database. This card is the
-operating context for every other AI feature in the product. Every Claude API call
-references it.
+1. **Niche Profiling (Onboarding)** — scans or interviews the user to build their Niche
+   Profile Card. This card is the context for all AI comment generation.
+2. **Comment Generation** — the user pastes any tweet they want to comment on, optionally
+   provides the author's handle, and NichePresence generates three human-sounding comment
+   options: Insight, Experience, and Contrast.
 
-### 2. Role Model Discovery
-Role model discovery is powered entirely by NichePresence's internal Supabase database.
-TwitterAPI.io is NOT used for discovery or scoring. The only TwitterAPI.io call in the
-role model flow is in the manual-add route to verify that a user-entered handle exists.
+The following features are paused and their code has been removed: Role Model Discovery,
+Post Feed (Discover), Role Models Feed. These may return in a future version.
 
-Finds X accounts that are the right size for the user to get noticed — not so big the
-user's comment disappears, not so small the audience isn't worth engaging. Criteria:
-- Follower count: 3,000 to 200,000
-- Posting frequency: active (3+ posts per week)
-- Engagement rate: above 1%
-- Niche relevance: scored by Claude against the user's Niche Profile Card
-
-Users can accept, reject, or manually add role model accounts. Cap is 15 confirmed
-role models per user.
-
-### 3. Post Feed
-Aggregates the latest high-engagement posts (under 24 hours old) from the user's
-confirmed role model accounts plus niche keyword searches. Posts are scored by
-engagement velocity (likes + replies weighted by recency) and ranked before display.
-The user sees a curated feed of 15 posts per refresh — not a raw firehose.
-
-### 4. Comment Generation
-For each post in the feed, generates 3 comment options:
-- **Insight** — adds a specific idea, data point, or nuance the original author missed
-- **Experience** — a short personal angle or result that validates or complicates what was said
-- **Contrast** — respectfully challenges one assumption in the post to deepen conversation
-
-All comments are generated using the user's Niche Profile Card and a voice profile
-extracted from their recent tweets, so they sound like the actual user — not generic AI.
-
-### 5. Human Review (Non-Negotiable UX Principle)
-The tool never posts anything automatically. Users always read, optionally edit, and
-manually copy-paste to post on X. This is a core product philosophy and a key
-differentiator from bots and automation tools. Never suggest auto-posting features.
+TwitterAPI.io is NOT used anywhere in the current product. All AI features run through
+the Anthropic API only.
 
 ---
 
@@ -601,8 +567,7 @@ The product is built in this sequence. Do not skip phases or build out of order.
 | 7 | Paddle payments — checkout, webhook, paywall | Test card completes, plan upgrades |
 | 8 | Launch | Full flow works end to end for a new user |
 
-Current phase: **Phase 3 — Role model discovery rebuilt on internal database. Discovery
-uses no external API calls. Manual add still verifies handles via TwitterAPI.io.**
+Current phase: **MVP pivot complete. Active features: Onboarding + Comment Generation only.**
 
 Update this line as each phase is completed.
 

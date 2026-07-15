@@ -308,7 +308,7 @@ export default function OnboardingPage() {
 
     setStep('transition')
     await new Promise(resolve => setTimeout(resolve, 2000))
-    router.push('/discover')
+    router.push('/dashboard')
   }
 
   const voiceComplete =

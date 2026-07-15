@@ -26,7 +26,7 @@ export default function LoginPage() {
       return
     }
 
-    router.push('/discover')
+    router.push('/dashboard')
     router.refresh()
   }
 
