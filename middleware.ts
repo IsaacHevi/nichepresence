@@ -3,7 +3,10 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 // Pages under the (dashboard) route group — listed explicitly since the
 // route group itself adds no URL segment, so these don't share a prefix.
-const PROTECTED_ROUTES = ['/dashboard']
+// /onboarding is included so an unauthenticated (e.g. unconfirmed-email)
+// visitor is redirected to /login instead of filling out the whole flow
+// and only discovering they have no session at the final save step.
+const PROTECTED_ROUTES = ['/dashboard', '/onboarding']
 
 function isProtectedRoute(pathname: string): boolean {
   return PROTECTED_ROUTES.some(route => pathname === route || pathname.startsWith(`${route}/`))
@@ -36,20 +39,24 @@ export async function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl
 
-  // Protect dashboard routes
+  // Protect dashboard + onboarding routes
   if (isProtectedRoute(pathname)) {
     if (!user) {
       return NextResponse.redirect(new URL('/login', request.url))
     }
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('onboarding_complete')
-      .eq('id', user.id)
-      .single()
+    // Skip the onboarding-complete check on /onboarding itself — otherwise
+    // an incomplete profile redirects to /onboarding from /onboarding, looping.
+    if (pathname !== '/onboarding') {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('onboarding_complete')
+        .eq('id', user.id)
+        .single()
 
-    if (!profile?.onboarding_complete) {
-      return NextResponse.redirect(new URL('/onboarding', request.url))
+      if (!profile?.onboarding_complete) {
+        return NextResponse.redirect(new URL('/onboarding', request.url))
+      }
     }
   }
 

@@ -339,7 +339,7 @@ export default function OnboardingPage() {
                   Let&apos;s build your presence on X.
                 </h1>
                 <p className="text-[#9ca3af] text-lg max-w-md mx-auto">
-                  We&apos;ll set up your niche, find the right accounts to engage with, and get your feed ready in under 3 minutes.
+                  We&apos;ll figure out your niche and voice so we can write comments that actually sound like you. Takes under 3 minutes.
                 </p>
               </div>
               <button
@@ -634,7 +634,7 @@ export default function OnboardingPage() {
                   Here&apos;s your NichePresence profile.
                 </h2>
                 <p className="text-[#9ca3af]">
-                  This is how we&apos;ll find your role models and write your comments. Edit anything that feels off.
+                  This is the context we&apos;ll use to write your comments. Edit anything that feels off.
                 </p>
               </div>
               <div className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
@@ -704,7 +704,7 @@ export default function OnboardingPage() {
                     Saving your profile…
                   </span>
                 ) : (
-                  'This looks right — let\'s find my role models →'
+                  'This looks right — take me to my dashboard →'
                 )}
               </button>
             </div>

@@ -11,6 +11,7 @@ export default function SignupPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [checkEmail, setCheckEmail] = useState(false)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -18,10 +19,19 @@ export default function SignupPage() {
     setLoading(true)
 
     const supabase = createClient()
-    const { error: signUpError } = await supabase.auth.signUp({ email, password })
+    const { data, error: signUpError } = await supabase.auth.signUp({ email, password })
 
     if (signUpError) {
       setError(signUpError.message)
+      setLoading(false)
+      return
+    }
+
+    // If email confirmation is required, signUp() succeeds but returns no
+    // session — sending the user into onboarding here would let them fill
+    // out the whole flow before failing at the last step with no session.
+    if (!data.session) {
+      setCheckEmail(true)
       setLoading(false)
       return
     }
@@ -30,6 +40,26 @@ export default function SignupPage() {
     // (handle_new_user on auth.users INSERT), so no manual insert needed here.
     router.push('/onboarding')
     router.refresh()
+  }
+
+  if (checkEmail) {
+    return (
+      <div className="w-full max-w-sm">
+        <div className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-8 text-center space-y-3">
+          <h1 className="text-2xl font-semibold text-[#f5f5f5]">Check your email</h1>
+          <p className="text-[#9ca3af] text-sm">
+            We sent a confirmation link to <span className="text-[#f5f5f5]">{email}</span>.
+            Click it to activate your account, then log in to continue.
+          </p>
+          <Link
+            href="/login"
+            className="inline-block mt-2 text-[#7c3aed] hover:text-[#6d28d9] font-medium text-sm transition-colors"
+          >
+            Back to sign in
+          </Link>
+        </div>
+      </div>
+    )
   }
 
   return (
